@@ -903,10 +903,9 @@ FEEDS = [
     ("조선비즈", "ko", "https://biz.chosun.com/arc/outboundfeeds/rss/?outputType=xml"),
     # 해외
     ("CNBC 주요뉴스", "en", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"),
-    ("CNBC 금융", "en", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664"),
     ("CNBC 테크", "en", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910"),
     ("MarketWatch 주요뉴스", "en", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
-    ("MarketWatch 시장", "en", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"),
+    # 뺀 피드 (2026-12-01): CNBC 금융, MarketWatch 시장 — 접속은 되지만 세 번 실행 내내 최근 36시간 기사 0개(업데이트 멈춤)
     ("Yahoo Finance", "en", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC,%5EIXIC,%5EDJI&region=US&lang=en-US"),
     ("Investing.com", "en", "https://www.investing.com/rss/news.rss"),
     ("미국 연준(Fed) 발표", "en", "https://www.federalreserve.gov/feeds/press_all.xml"),
@@ -923,11 +922,17 @@ TOPIC_QUERIES = [
 ]
 
 
+BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/130.0 Safari/537.36",
+              "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"}
+
+
 def rss(name: str, url: str, lang: str, limit: int = 60) -> Result:
     import xml.etree.ElementTree as ET
 
     try:
-        r = requests.get(url, headers=UA, timeout=15)
+        # 한국경제는 브라우저가 아닌 이름표(User-Agent)를 403으로 막는 날이 있다 (2026-12-01 실행)
+        r = requests.get(url, headers=BROWSER_UA, timeout=15)
         r.raise_for_status()
         root = ET.fromstring(r.content)
         items = []
