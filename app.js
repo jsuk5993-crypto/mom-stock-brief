@@ -340,6 +340,21 @@
     // 구글 설문지로 넣기/빼기만 보낸다. 응답 내용은 볼 수 없으므로(no-cors) 결과는 다음 정리 때 확인된다
     fetch(D.form.url, {method: 'POST', mode: 'no-cors', body: f}).catch(() => toast('인터넷이 끊겨 보내지 못했습니다. 다시 눌러 주세요.'));
   }
+  // 이 기기에는 ☆인데 서버 목록에 없는 종목 → 다시 보낸다.
+  // (우체통이 켜지기 전에 누른 ☆, 인터넷이 끊겨 못 보낸 ☆). 같은 종목은 3시간에 한 번만.
+  function resendStars() {
+    if (!D.form || !D.form.url) return;
+    const server = new Set(D.starCodes || []);
+    let sent = {};
+    try { sent = JSON.parse(store.get('mom-stars-sent-v1') || '{}') || {}; } catch (e) { sent = {}; }
+    const now = Date.now();
+    for (const x of ST) {
+      if (server.has(x.code) || (sent[x.code] && now - sent[x.code] < 3 * 3600e3)) continue;
+      sendStar('add', x.code, x.name);
+      sent[x.code] = now;
+    }
+    store.set('mom-stars-sent-v1', JSON.stringify(sent));
+  }
   function toggleStar(code, name, market, btn) {
     if (starred(code)) {
       if (btn && btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.classList.add('sure'); btn.textContent = '한 번 더 누르면 뺍니다'; return; }
@@ -422,6 +437,7 @@
 
   renderMine();
   renderWatch();
+  resendStars();
   const start = (location.hash || '').slice(1) || store.get('view');
   show(document.getElementById(start || '') ? start : 'mine', false);
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
