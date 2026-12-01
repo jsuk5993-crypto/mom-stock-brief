@@ -27,6 +27,16 @@
   const watch = {}; D.stocks.forEach(s => { watch[s.code] = s; });
   const uni = {}; (D.uni || []).forEach(r => { uni[r[0]] = r; });
 
+  // ── ☆ 관심 종목: 이 기기 브라우저에 목록 저장. 설문 우체통이 켜져 있으면 넣기/빼기만 보낸다 (가격·수량은 안 보냄)
+  const SKEY = 'mom-stars-v1', SMAX = D.starMax || 10;
+  const nameOf = code => (watch[code] && watch[code].name) || (uni[code] && uni[code][1]) || code;
+  const marketOf = code => (watch[code] ? watch[code].market : (/^\d{6}$/.test(code) ? 'KR' : 'US'));
+  let ST = null;
+  try { ST = JSON.parse(store.get(SKEY) || 'null'); } catch (e) { ST = null; }
+  if (!Array.isArray(ST)) ST = (D.starCodes || []).slice(0, SMAX).map(code => ({code, name: nameOf(code), market: marketOf(code)}));
+  const saveST = () => store.set(SKEY, JSON.stringify(ST));
+  const starred = code => ST.some(x => x.code === code);
+
   const priceOf = code => {
     const w = watch[code];
     if (w && w.last != null) return {last: w.last, pct: w.pct, cur: w.cur, market: w.market, detail: w.detail, date: w.date};
@@ -236,7 +246,9 @@
     const lines = Object.entries(H).map(([code, h]) =>
       `${h.name}(${code}) 평균 ${money(h.avg, h.market === 'KR' ? 'KRW' : 'USD')}${h.qty ? ' ' + h.qty + '주' : ''}` +
       (watch[code] ? '' : ' ← 관심 종목에 추가 필요'));
-    const text = `[${D.owner} 주식 목록]\n` + lines.join('\n');
+    shareText(`[${D.owner} 주식 목록]\n` + lines.join('\n'));
+  });
+  async function shareText(text) {
     try {
       if (navigator.share) { await navigator.share({text}); return; }
     } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -244,7 +256,7 @@
     $form.hidden = false;
     $form.innerHTML = `<h3>아래 글을 길게 눌러 복사해서 보내세요</h3><textarea readonly rows="6">${esc(text)}</textarea>
       <button type="button" class="act" data-close>닫기</button>`;
-  });
+  }
 
   function toast(msg) {
     let t = document.getElementById('toast');
@@ -257,10 +269,7 @@
   const views = [...document.querySelectorAll('.view')];
   const navs = [...document.querySelectorAll('.nv')];
   const sel = {};
-  for (const view of ['watch']) {
-    const first = document.querySelector(`.pick[data-v="${view}"]`);
-    if (first) sel[view] = first.dataset.code;
-  }
+  if (ST.length) sel.watch = ST[0].code;
   function place(view) {
     const slot = document.querySelector(`.slot[data-v="${view}"]`);
     const code = sel[view];
@@ -272,18 +281,116 @@
     const art = document.querySelector(`article.stock[data-code="${CSS.escape(code)}"]`);
     if (art) {
       if (art.parentElement !== slot) slot.replaceChildren(art);
-    } else if (view === 'mine' && H[code]) {
-      const h = H[code], p = priceOf(code), cur = p ? p.cur : (h.market === 'KR' ? 'KRW' : 'USD');
-      slot.innerHTML = `<article class="stock basic"><header><h2>${esc(h.name)}</h2><span class="code">${esc(code)}</span></header>
-        ${p ? `<div class="pricebox"><span class="price">${money(p.last, cur)}</span><span class="chg ${ud(p.pct)[0]}">${ud(p.pct)[1]} ${pct(p.pct)}</span>
-        <span class="asof">${esc(p.date || '')} 기준 · 한국거래소 전 종목 시세</span></div>` : ''}
-        <div class="mine"><h4>내가 가진 주식</h4><div class="grid">${holdingCells(code)}</div></div>
-        <p class="note">이 주식은 아직 관심 종목이 아니어서 그래프·소식·AI 정리가 없습니다.
-        위의 <b>자녀에게 보내기</b>를 누르시면, 자녀가 추가한 뒤 다음 정리부터 함께 보여드립니다.</p></article>`;
+    } else if ((view === 'mine' && H[code]) || (view === 'watch' && starred(code))) {
+      slot.innerHTML = basicCard(code, view);
+      paintStars();
     }
     document.querySelectorAll(`.pick[data-v="${view}"]`).forEach(b =>
       b.setAttribute('aria-pressed', b.dataset.code === code ? 'true' : 'false'));
   }
+  function basicCard(code, view) {
+    const h = H[code], name = h ? h.name : nameOf(code), market = h ? h.market : marketOf(code);
+    const p = priceOf(code), cur = p ? p.cur : (market === 'KR' ? 'KRW' : 'USD');
+    const src = p && !p.detail ? (D.uniMeta || '한국거래소 전 종목 시세') : '';
+    let note;
+    if (starred(code)) {
+      note = D.form ? '관심 종목에 넣었습니다. <b>다음 정리</b>(아침 6시·낮 12시·저녁 6시 무렵)부터 그래프·소식·AI 정리가 나옵니다.'
+                    : '관심 종목에 넣었습니다. 그래프·소식·AI 정리는 자녀가 목록에 추가하면 나옵니다. <b>자녀에게 보내기</b>로 알려 주세요.';
+    } else {
+      note = '이 주식은 관심 종목이 아니어서 그래프·소식·AI 정리가 없습니다. 위의 <b>☆ 관심 종목에 넣기</b>를 누르시면 함께 보여드립니다.';
+    }
+    return `<article class="stock basic"><header><h2>${esc(name)}</h2><span class="code">${market === 'KR' ? '국내' : '미국'} · ${esc(code)}</span>
+      <button type="button" class="star" data-star="${esc(code)}" data-name="${esc(name)}" data-m="${esc(market)}">☆ 관심 종목에 넣기</button></header>
+      ${p ? `<div class="pricebox"><span class="price">${money(p.last, cur)}</span><span class="chg ${ud(p.pct)[0]}">${ud(p.pct)[1]} ${pct(p.pct)}</span>
+      <span class="asof">${esc(p.date || '')} 기준${src ? ' · ' + esc(src) : ''}</span></div>` : '<p class="src">가격은 다음 정리부터 보입니다.</p>'}
+      ${h ? `<div class="mine"><h4>내가 가진 주식</h4><div class="grid">${holdingCells(code)}</div></div>` : ''}
+      <p class="note">${note}</p></article>`;
+  }
+
+  // ── ☆ 관심 종목 목록·버튼 ─────────────────────────
+  const $wlist = document.getElementById('watch-list'), $wform = document.getElementById('watch-form');
+  function renderWatch() {
+    if (!$wlist) return;
+    if (!ST.length) {
+      $wlist.innerHTML = `<div class="welcome" style="grid-column:1/-1"><p><b>아직 관심 종목이 없습니다.</b></p>
+        <p>아래 <b>☆ 관심 종목 넣기</b>를 누르고 회사 이름을 찾아 누르세요. 최대 ${SMAX}개까지 넣을 수 있습니다.</p></div>`;
+    } else {
+      $wlist.innerHTML = ST.map(x => {
+        const p = priceOf(x.code), [c] = ud(p ? p.pct : 0);
+        return `<button type="button" class="pick" data-v="watch" data-code="${esc(x.code)}" aria-pressed="${x.code === sel.watch}">
+          <b><i class="s">★</i> ${esc(x.name)}</b>${p ? `<i class="${c}">${pct(p.pct)}</i>` : '<small>다음 정리부터</small>'}</button>`;
+      }).join('');
+    }
+    if (!starred(sel.watch)) sel.watch = ST.length ? ST[0].code : undefined;
+    paintStars();
+    if (!document.getElementById('watch').hidden) place('watch');
+  }
+  function paintStars() {
+    document.querySelectorAll('.star[data-star]').forEach(b => {
+      const on = starred(b.dataset.star);
+      b.classList.toggle('on', on); b.classList.remove('sure'); delete b.dataset.sure;
+      b.textContent = on ? '★ 관심 종목' : '☆ 관심 종목에 넣기';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function sendStar(action, code, name) {
+    if (!D.form || !D.form.url) return;
+    const f = new FormData();
+    f.append(D.form.action, action); f.append(D.form.code, code); f.append(D.form.name, name);
+    // 구글 설문지로 넣기/빼기만 보낸다. 응답 내용은 볼 수 없으므로(no-cors) 결과는 다음 정리 때 확인된다
+    fetch(D.form.url, {method: 'POST', mode: 'no-cors', body: f}).catch(() => toast('인터넷이 끊겨 보내지 못했습니다. 다시 눌러 주세요.'));
+  }
+  function toggleStar(code, name, market, btn) {
+    if (starred(code)) {
+      if (btn && btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.classList.add('sure'); btn.textContent = '한 번 더 누르면 뺍니다'; return; }
+      ST = ST.filter(x => x.code !== code); saveST(); sendStar('remove', code, name);
+      toast(`${name}을(를) 관심 종목에서 뺐습니다.`);
+    } else {
+      if (ST.length >= SMAX) { toast(`관심 종목은 ${SMAX}개까지입니다. 하나를 빼고 넣어 주세요.`); return; }
+      ST.push({code, name, market}); saveST(); sendStar('add', code, name);
+      toast(watch[code] && watch[code].detail ? `${name}을(를) 관심 종목에 넣었습니다.`
+        : `${name}을(를) 관심 종목에 넣었습니다. ${D.form ? '다음 정리부터 자세한 내용이 나옵니다.' : ''}`);
+    }
+    renderWatch();
+    if (!document.getElementById('mine').hidden) place('mine');
+  }
+  function openStarAdd() {
+    $wform.hidden = false;
+    $wform.innerHTML = `<h3>어떤 종목을 넣을까요?</h3>
+      <label for="w-q">회사 이름이나 종목 번호를 넣으세요</label>
+      <input id="w-q" type="search" placeholder="예: 삼성전자, 카카오, 005930" autocomplete="off">
+      <div id="w-res" class="res"></div>
+      <button type="button" class="act" data-close>닫기</button>`;
+    const q = $wform.querySelector('#w-q'), res = $wform.querySelector('#w-res');
+    q.addEventListener('input', () => {
+      const raw = q.value.trim().toUpperCase();
+      let html = search(q.value).map(x => `<button type="button" class="opt" data-code="${esc(x.code)}" data-name="${esc(x.name)}" data-m="${x.cur === 'KRW' ? 'KR' : 'US'}">
+        <b>${starred(x.code) ? '★ ' : ''}${esc(x.name)}</b><small>${esc(x.label)} · ${esc(x.code)}${x.last != null ? ' · 지금 ' + money(x.last, x.cur) : ''}${starred(x.code) ? ' · 이미 관심 종목' : ''}</small></button>`).join('');
+      if (/^[A-Z][A-Z.]{0,5}$/.test(raw) && !watch[raw] && !uni[raw])
+        html += `<button type="button" class="opt" data-code="${esc(raw)}" data-name="${esc(raw)}" data-m="US">
+          <b>미국 주식 ${esc(raw)}</b><small>미국 티커(예: AAPL). 가격은 다음 정리부터 보입니다</small></button>`;
+      res.innerHTML = q.value.trim() ? (html || '<p class="hint">찾는 회사가 없습니다. 이름을 조금만 넣어 보세요. 예: "삼성"</p>') : '';
+    });
+    setTimeout(() => q.focus(), 50);
+  }
+  if ($wform) {
+    $wform.addEventListener('click', ev => {
+      const t = ev.target.closest('button');
+      if (!t) return;
+      if (t.hasAttribute('data-close')) { $wform.hidden = true; $wform.innerHTML = ''; return; }
+      if (t.classList.contains('opt')) {
+        const code = t.dataset.code;
+        $wform.hidden = true; $wform.innerHTML = '';
+        if (!starred(code)) toggleStar(code, t.dataset.name, t.dataset.m);
+        if (starred(code)) { sel.watch = code; renderWatch(); place('watch'); }
+      }
+    });
+    document.getElementById('btn-star-add').addEventListener('click', openStarAdd);
+    const $ss = document.getElementById('btn-star-share');
+    if ($ss) $ss.addEventListener('click', () => shareText(`[${D.owner} 관심 종목]\n` +
+      ST.map(x => `${x.name}(${x.code})` + (watch[x.code] && watch[x.code].detail ? '' : ' ← 목록에 추가 필요')).join('\n')));
+  }
+
   function show(id, scroll = true) {
     if (!document.getElementById(id)) return;
     views.forEach(v => { v.hidden = v.id !== id; });
@@ -303,6 +410,8 @@
       if (slot && b.classList.contains('hrow')) slot.scrollIntoView({behavior: 'smooth', block: 'start'});
       return;
     }
+    const sb = ev.target.closest('.star[data-star]');
+    if (sb) { toggleStar(sb.dataset.star, sb.dataset.name, sb.dataset.m, sb); return; }
     const t = ev.target.closest('.seg');
     if (t) {
       const g = t.dataset.g;
@@ -312,6 +421,7 @@
   });
 
   renderMine();
+  renderWatch();
   const start = (location.hash || '').slice(1) || store.get('view');
   show(document.getElementById(start || '') ? start : 'mine', false);
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));

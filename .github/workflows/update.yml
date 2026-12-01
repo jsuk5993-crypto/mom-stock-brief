@@ -38,6 +38,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # 1순위: Max 구독
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}                     # 예비(선택): 구독이 실패할 때
           HOLDINGS_JSON: ${{ secrets.HOLDINGS_JSON }}
+          STAR_FORM_PREFILL: ${{ secrets.STAR_FORM_PREFILL }}   # ☆ 관심 종목 우체통: 구글 설문지 '미리 채워진 링크'
+          STAR_SHEET_CSV: ${{ secrets.STAR_SHEET_CSV }}         # 그 설문 응답 시트의 '웹에 게시 → CSV' 주소
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KRX_ID: ${{ secrets.KRX_ID }}       # 선택: pykrx 1.2 이상은 거래소 통계에 KRX 회원 로그인이 필요할 수 있음
           KRX_PW: ${{ secrets.KRX_PW }}

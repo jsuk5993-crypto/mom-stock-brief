@@ -305,12 +305,34 @@ def main() -> dict:
                     st_["holding"] = hmap[st_["code"]]
         except json.JSONDecodeError:
             print("HOLDINGS_JSON 형식 오류 — 보유 정보 없이 진행")
+    # 관심 종목 = watchlist.json(자녀가 넣어 둔 기본 목록) + 어머니가 페이지에서 ☆ 누른 종목 (stars.py, 최대 10개)
+    import stars
+
+    starred, star_err = stars.read_sheet()
+    names = {}
+    lst = _listing()
+    if lst.ok:
+        names = dict(zip(lst.data["Code"], lst.data["Name"]))
+    base = list(wl.get("stocks") or [])
+    have = {x["code"] for x in base}
+    for st_ in starred:
+        if st_["code"] in have:
+            continue
+        if st_["market"] == "KR":
+            if names and st_["code"] not in names:
+                continue  # 상장 목록에 없는 번호 (잘못 들어온 값)는 버린다
+            st_["name"] = names.get(st_["code"], st_["name"])
+        base.append({**st_, "starred": True})
+        have.add(st_["code"])
+    base = base[:max(stars.MAX_STARS, len(wl.get("stocks") or []))]
     data = {
         "generated_at": S.now_kst(),
         "owner": wl.get("owner", "어머니"),
         "market": collect_market(),
         "world": collect_world(),
-        "stocks": [collect_stock(s) for s in wl["stocks"]],
+        "stocks": [collect_stock(s) for s in base],
+        "stars": {"on": bool(stars.form_config()), "codes": [x["code"] for x in starred],
+                  "error": star_err, "max": stars.MAX_STARS},
     }
     data["universe"] = kr_universe()
     (ROOT / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str),
@@ -333,6 +355,10 @@ def _st(m: dict | None) -> str:
 def report(data: dict) -> None:
     """실행 기록(로그)에 출처별 점검표를 남긴다. 보유 정보는 찍지 않는다 (로그는 저장소 방문자도 볼 수 있음)."""
     print("\n===== 출처별 점검표 =====")
+    st = data.get("stars") or {}
+    print(f"■ 관심 종목 우체통 {'켜짐' if st.get('on') else '꺼짐 (Secret STAR_FORM_PREFILL 없음)'}, "
+          f"시트에서 읽은 종목 {len(st.get('codes') or [])}개" + (f" / 오류: {st['error']}" if st.get("error") else ""))
+    print("  수집한 종목: " + ", ".join(f"{s['name']}({s['code']})" for s in data["stocks"]))
     for s in data["stocks"]:
         print(f"■ {s['name']} ({s['code']})")
         print(f"  시세      {_st(s.get('price_meta'))}")

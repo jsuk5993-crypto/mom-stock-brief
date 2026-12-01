@@ -1,10 +1,5 @@
 {
   "owner": "어머니",
-  "_설명": "공개 저장소라면 매수가·수량은 여기 적지 말고 GitHub Secret HOLDINGS_JSON에 넣으세요 (README 참고). holding 값이 0이면 화면에 안 보입니다.",
-  "stocks": [
-    {"code": "005930", "name": "삼성전자", "market": "KR",
-     "holding": {"avg_price": 0, "qty": 0, "target": 0, "stop": 0}},
-    {"code": "000660", "name": "SK하이닉스", "market": "KR"},
-    {"code": "AAPL", "name": "애플", "market": "US"}
-  ]
+  "_설명": "자녀가 미리 넣어 두는 기본 관심 종목. 비워 두면 어머니가 페이지에서 ☆를 누른 종목(최대 10개)만 자세히 모읍니다. 형식: {\"code\": \"005930\", \"name\": \"삼성전자\", \"market\": \"KR\"} (미국은 티커와 \"US\"). 매수가·수량은 여기 적지 마세요.",
+  "stocks": []
 }
