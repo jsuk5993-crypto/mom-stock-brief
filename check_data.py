@@ -37,7 +37,8 @@ def check(stock: dict) -> None:
     print(f"\n■ {stock['name']} ({code}, {market})")
     if market == "KR":
         main = S.kr_prices(code)
-        check_r = S.yahoo_prices(S.yahoo_kr_symbol(code), period="2mo")
+        krx = S.krx_prices(code)
+        check_r = krx if krx.ok else S.yahoo_prices(S.yahoo_kr_symbol(code), period="2mo")
         report("시세", main, f"| 마지막 종가 {main.data['Close'].iloc[-1]:,.0f}" if main.ok else "")
         report("교차확인용", check_r)
         report("투자지표", S.kr_fundamental(code))
@@ -49,7 +50,7 @@ def check(stock: dict) -> None:
         report("뉴스", S.kr_news(stock["name"]))
     else:
         main = S.yahoo_prices(code)
-        check_r = S.stooq_prices(code)
+        check_r = S.us_check_prices(code)
         report("시세", main, f"| 마지막 종가 {main.data['Close'].iloc[-1]:,.2f}" if main.ok else "")
         report("교차확인용", check_r)
         report("회사정보", S.us_info(code))

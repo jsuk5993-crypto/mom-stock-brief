@@ -40,7 +40,10 @@ def _listing() -> S.Result:
 
 
 def meta(r: S.Result) -> dict:
-    return {"source": r.source, "url": r.source_url, "as_of": r.as_of, "note": r.note, "error": r.error}
+    m = {"source": r.source, "url": r.source_url, "as_of": r.as_of, "note": r.note, "error": r.error}
+    if r.extra.get("official_error"):
+        m["official_error"] = r.extra["official_error"]
+    return m
 
 
 # ─────────────────────────────────────────────────────────────
@@ -114,11 +117,16 @@ def collect_stock(s: dict) -> dict:
             hit = lst.data[lst.data["Code"] == code]
             mk = str(hit.iloc[0]["Market"]) if not hit.empty else ""
         main = S.kr_prices(code)
-        check = S.yahoo_prices(S.yahoo_kr_symbol(code, mk), period="2mo")
+        # 교차확인: 한국거래소 공식 종가가 1순위, 안 되면 야후. 야후 값은 참고로 따로 비교해 둔다
+        yahoo = S.yahoo_prices(S.yahoo_kr_symbol(code, mk), period="2mo")
+        krx = S.krx_prices(code)
+        check = krx if krx.ok else yahoo
+        if krx.ok:
+            out["cross2"] = S.cross_check(main, yahoo).__dict__
         out["links"] = {"네이버 증권": S.naver_url(code), "전자공시(DART)": S.dart_search_url(code)}
     else:
         main = S.yahoo_prices(code)
-        check = S.stooq_prices(code)
+        check = S.us_check_prices(code)
         info = S.us_info(code)
         if info.ok:
             out["currency"] = info.data.get("currency", "USD")
@@ -130,9 +138,12 @@ def collect_stock(s: dict) -> dict:
                 if i.get("dividendRate") and i.get("currentPrice") else None,
                 "다음 실적발표": None,
             }}
-            ts = i.get("earningsTimestamp") or i.get("earningsTimestampStart")
-            if ts:
-                out["fundamental"]["values"]["다음 실적발표"] = pd.Timestamp(ts, unit="s").strftime("%Y-%m-%d")
+            # 야후 earningsTimestamp 는 '지난' 발표일일 때가 있다 → 오늘 이후 날짜만 '다음 실적발표'로
+            now_ts = pd.Timestamp.now(tz="UTC").timestamp()
+            future = sorted(t for t in (i.get("earningsTimestampStart"), i.get("earningsTimestamp"),
+                                        i.get("earningsTimestampEnd")) if isinstance(t, (int, float)) and t > now_ts)
+            if future:
+                out["fundamental"]["values"]["다음 실적발표"] = pd.Timestamp(future[0], unit="s").strftime("%Y-%m-%d")
             out["about"] = i.get("longBusinessSummary", "")[:600]
         out["links"] = {"야후 파이낸스": S.yahoo_url(code),
                         "미국 공시(SEC)": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&ticker={code}"}
@@ -212,7 +223,7 @@ def collect_market() -> list[dict]:
         r = S.market_snapshot(name)
         row = {"name": name, "group": S.MARKET_GROUP[name], "meta": meta(r)}
         if r.ok and len(r.data) >= 2:
-            c = r.data["Close"]
+            c = r.data["Close"] * S.MARKET_SCALE.get(name, 1)
             row.update(last=_f(c.iloc[-1]), pct=_f((c.iloc[-1] / c.iloc[-2] - 1) * 100),
                        series=[_f(v) for v in c.iloc[-22:]])
         out.append(row)
@@ -251,7 +262,8 @@ def collect_world(hours: int = 36) -> dict:
             seen.add(k)
             items.append({**n, "feed": n.get("feed", name)})
             n_ok += 1
-        feeds.append({"name": name, "count": n_ok, "url": r.source_url, "error": r.error})
+        feeds.append({"name": name, "count": n_ok, "raw": len(r.data or []) if r.ok else 0,
+                      "url": r.source_url, "error": r.error})
     items.sort(key=lambda x: x.get("시각", ""), reverse=True)
     items = [{"id": i + 1, **n} for i, n in enumerate(items)]
     press = sorted({n["언론사"] for n in items if n.get("언론사")})
@@ -330,6 +342,10 @@ def report(data: dict) -> None:
                   f"{c['b_name']}={c['b_value']:,.2f} (차이 {c['diff_pct']:.3f}%)")
         elif c:
             print(f"  교차확인  불가: {c.get('message', '')[:150]}")
+        c2 = s.get("cross2") or {}
+        if c2.get("status") in ("match", "mismatch"):
+            print(f"  (참고)    {c2['date']} {c2['a_name']}={c2['a_value']:,.2f} / "
+                  f"{c2['b_name']}={c2['b_value']:,.2f} (차이 {c2['diff_pct']:.3f}%)")
         f = s.get("fundamental") or {}
         if f:
             vals = ", ".join(f"{k} {v:,.2f}" if isinstance(v, (int, float)) else f"{k} {v}"
@@ -354,9 +370,19 @@ def report(data: dict) -> None:
     print(f"■ 뉴스 출처 {len(feeds)}곳 중 실패 {sum(1 for x in feeds if x.get('error'))}곳, 0개 {sum(1 for x in feeds if not x.get('error') and not x.get('count'))}곳")
     for x in feeds:
         if x.get("error") or not x.get("count"):
-            print(f"  {x['name']}: " + (f"실패: {str(x['error'])[:150]}" if x.get("error") else "0개"))
+            print(f"  {x['name']}: " + (f"실패: {str(x['error'])[:150]}" if x.get("error")
+                                         else f"최근 기사 0개 (피드에는 {x.get('raw', '?')}개, 모두 36시간보다 오래됨)"))
     u = data.get("universe") or {}
     print(f"■ 국내 전 종목 {len(u.get('rows') or [])}개 {_st(u.get('meta'))}")
+    for code, name, _, close, _ in (u.get("rows") or []):
+        st_ = next((x for x in data["stocks"] if x["code"] == code), None)
+        if st_ and st_.get("series") and close is not None:
+            day = (u.get("meta") or {}).get("as_of", "")
+            hit = [r for r in st_["series"] if r[0] == day]
+            if hit:
+                print(f"  {name} {day}: 전 종목 표 {close:,.0f} / 종목 시세 {hit[0][1]:,.0f}")
+    if (u.get("meta") or {}).get("official_error"):
+        print(f"  거래소 공식 종가 실패: {u['meta']['official_error'][:150]}")
     print("========================\n")
 
 
