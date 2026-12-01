@@ -406,12 +406,12 @@ def report(data: dict) -> None:
     for code, name, _, close, _ in (u.get("rows") or []):
         st_ = next((x for x in data["stocks"] if x["code"] == code), None)
         if st_ and st_.get("series") and close is not None:
-            day = (u.get("meta") or {}).get("as_of", "")
+            day = (u.get("meta") or {}).get("as_of", "")[:10]
             hit = [r for r in st_["series"] if r[0] == day]
             if hit:
                 print(f"  {name} {day}: 전 종목 표 {close:,.0f} / 종목 시세 {hit[0][1]:,.0f}")
     if (u.get("meta") or {}).get("official_error"):
-        print(f"  거래소 공식 종가 실패: {u['meta']['official_error'][:150]}")
+        print(f"  앞 순서 출처 실패: {u['meta']['official_error'][:200]}")
     print("========================\n")
 
 
