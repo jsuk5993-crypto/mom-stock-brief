@@ -316,7 +316,10 @@ def main() -> dict:
     (ROOT / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str),
                                     encoding="utf-8")
     print("data.json 저장")
-    report(data)
+    try:
+        report(data)
+    except Exception as e:  # noqa: BLE001  점검표가 실패해도 페이지는 만들어져야 한다
+        print("점검표 출력 오류:", e)
     return data
 
 

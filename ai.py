@@ -209,6 +209,58 @@ def main() -> None:
     print(data["ai_status"])
     for err in errors:
         print("  AI 오류:", str(err)[:200])
+    try:
+        report(data)
+    except Exception as e:  # noqa: BLE001  대조표가 실패해도 페이지는 만들어져야 한다
+        print("AI 대조표 출력 오류:", e)
+
+
+def report(data: dict) -> None:
+    """AI가 쓴 문장과 근거 기사 제목을 실행 기록에 나란히 찍는다 (원문 대조용). 보유 정보는 찍지 않는다."""
+    def t(n):
+        return (n.get("제목_ko") or n["제목"])[:70]
+
+    print("\n===== AI 정리 대조표 (문장 ← 근거 기사) =====")
+    for s in data["stocks"]:
+        a = s.get("ai")
+        if not a:
+            print(f"■ {s['name']}: AI 정리 없음")
+            continue
+        by = {n["id"]: n for n in s.get("news", [])}
+        print(f"■ {s['name']}  분위기 {a.get('mood', {}).get('good')}좋음/{a.get('mood', {}).get('neutral')}보통/"
+              f"{a.get('mood', {}).get('bad')}걱정")
+        print(f"  한줄: {a['headline']}")
+        for r in a.get("headline_refs", []):
+            print(f"      ← [{r}] {t(by[r])}")
+        for k, lab in (("good", "좋은"), ("worry", "걱정")):
+            for it in a.get(k, []):
+                print(f"  {lab}: {it['text']}")
+                for r in it["refs"]:
+                    print(f"      ← [{r}] {t(by[r])}")
+        print(f"  오른다면: {a.get('if_up', '')}")
+        print(f"  내린다면: {a.get('if_down', '')}")
+        for r in a.get("scenario_refs", []):
+            print(f"      ← [{r}] {t(by[r])}")
+        for x in a.get("watch", []):
+            print(f"  지켜볼 일: {x}")
+        for x in a.get("questions", []):
+            print(f"  질문: {x}")
+    w = data["world"]
+    wa = w.get("ai") or {}
+    by = {n["id"]: n for n in w.get("items", [])}
+    print("■ 세상 소식")
+    print(f"  큰 그림: {wa.get('big_picture', '(없음)')}")
+    for r in wa.get("big_refs", []):
+        print(f"      ← [{r}] {t(by[r])}")
+    for m in wa.get("for_my_stocks", []):
+        print(f"  내 종목 {m['name']}: {m['text']}")
+        for r in m["refs"]:
+            print(f"      ← [{r}] {t(by[r])}")
+    for x in wa.get("important", []):
+        print(f"  중요 {x['score']:+.1f}: {t(by[x['id']])} | {x['why']}")
+    th = w.get("themes") or {}
+    print("  주제별 기사 수: " + ", ".join(f"{k} {len(v['ids'])}" for k, v in th.items()))
+    print("============================================\n")
 
 
 if __name__ == "__main__":
