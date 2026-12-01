@@ -88,6 +88,12 @@ GitHub Models는 2026-07-30 종료되어 쓸 수 없다.
 - 이 코드는 패키지 설치가 막힌 환경에서 작성되어 **실데이터로는 아직 한 번도 실행되지 않았다.**
   화면은 `--sample`로만 확인됨. `check_data.py` → `main.py --no-ai` → `main.py` 순서로 확인하며 고칠 것.
 - `pykrx`는 한국거래소 사이트 변경으로 막힐 수 있다. 막히면 해당 칸만 오류 표시되는지 확인.
+- `pykrx` 1.2.10은 거래소 통계(투자지표·시가총액·외국인/기관)에 KRX 회원 로그인(`KRX_ID`/`KRX_PW` 환경변수)을 요구할 수 있다.
+  로그인 없이 되는지 첫 실행에서 확인하고, 안 되면 data.krx.co.kr 무료 회원 가입 후 두 값을 Secret으로 넣는다.
+- 국내 전 종목 목록(`sources.kr_listing`)은 거래소 사이트 대신 FinanceDataReader의 GitHub 보관본(raw.githubusercontent.com)을
+  날짜로 직접 받는다. 장 시작 전 올라오는 '가격 빈 당일 파일'은 건너뛰고 전날 파일을 쓴다. (2026-12 확인)
+- `opendartreader` 0.3 이상은 `from opendartreader import OpenDartReader` (모듈 이름 소문자). 작업 폴더에 `docs_cache/`를 만든다.
+- `llm._claude_code`는 빈 임시 폴더에서 `claude -p`를 돌린다 (저장소 CLAUDE.md를 매번 읽지 않게). 2026-12 예시 자료로 8번 호출·약 2분 확인.
 - `FinanceDataReader`의 `NAVER:코드` 접두어 지원 여부를 설치 버전에서 확인.
 - `yfinance` `.news` 형식은 버전마다 다르다 (신형 `content` 대응해 둠).
 - FEEDS의 RSS 주소들은 실제 접속 확인 전이다. `check_data.py`로 피드별 개수를 확인하고 0개/오류인 주소를 고칠 것.

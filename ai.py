@@ -173,8 +173,8 @@ def main() -> None:
     path = ROOT / "data.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     if not llm.available():
-        print("AI 키(GEMINI_API_KEY)가 없어 AI 정리를 건너뜁니다 (기사는 전부 그대로 보입니다).")
-        data["ai_status"] = "AI 정리 꺼짐 (API 키 없음)"
+        print("AI를 쓸 수 없어 AI 정리를 건너뜁니다 — claude 명령이 없거나 키가 없습니다 (기사는 전부 그대로 보입니다).")
+        data["ai_status"] = "AI 정리 꺼짐 (claude 명령 또는 키 없음)"
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         return
 
