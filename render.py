@@ -372,7 +372,8 @@ def stock_block(s: dict) -> str:
     sid = e(s["code"])
     m, cur = s["market"], s.get("currency", "USD")
     flag = "국내" if m == "KR" else "미국"
-    head = f'<header><h2>{e(s["name"])}</h2><span class="code">{flag} · {e(s["code"])}</span></header>'
+    head = (f'<header><h2>{e(s["name"])}</h2><span class="code">{flag} · {e(s["code"])}</span>'
+            f'<button type="button" class="star" data-star="{sid}" data-name="{e(s["name"])}" data-m="{e(m)}">☆ 관심 종목에 넣기</button></header>')
     p = s.get("price")
     if not p:
         return (f'<article class="stock" data-code="{sid}">{head}'
@@ -459,14 +460,26 @@ def stock_block(s: dict) -> str:
                                    ("plan", "생각 노트", plan)]) + "</article>"
 
 
-def picker(stocks: list[dict], view: str) -> str:
-    btns = []
-    for i, s in enumerate(stocks):
-        p = s.get("price")
-        ch = f'<i class="{updown(p["pct"])[0]}">{pct(p["pct"])}</i>' if p else ""
-        btns.append(f'<button type="button" class="pick" data-v="{view}" data-code="{e(s["code"])}" '
-                    f'aria-pressed="{"true" if i == 0 else "false"}"><b>{e(s["name"])}</b>{ch}</button>')
-    return f'<div class="picks">{"".join(btns)}</div>'
+def watch_view(data: dict) -> str:
+    """관심 종목 화면의 뼈대. 목록은 어머니 브라우저에 저장된 ☆ 목록으로 app.js가 채운다."""
+    st = data.get("stars") or {}
+    mx = st.get("max", 10)
+    if st.get("on"):
+        how = (f'☆를 누른 종목은 다음 정리(아침 6시·낮 12시·저녁 6시 무렵)부터 그래프·소식·AI 정리까지 나옵니다. '
+               f'최대 {mx}개까지 넣을 수 있습니다.')
+    else:
+        how = (f'최대 {mx}개까지 넣을 수 있습니다. 그래프·소식·AI 정리는 자녀가 목록에 추가한 종목만 나옵니다. '
+               '넣은 뒤 아래 "자녀에게 보내기"를 눌러 알려 주세요.')
+    err = f'<p class="src err">{e(st["error"])}</p>' if st.get("error") else ""
+    return f"""<div class="band"><h2>관심 종목</h2>
+<div id="watch-list" class="picks"></div>
+<div class="mine-actions">
+  <button type="button" class="act main" id="btn-star-add">☆ 관심 종목 넣기</button>
+  <button type="button" class="act" id="btn-star-share"{'' if not st.get('on') else ' hidden'}>자녀에게 보내기</button>
+</div>
+<div id="watch-form" class="form" hidden></div>
+<p class="src">{how} 이 목록은 종목 이름만 담고, 산 가격·수량은 보내지 않습니다.</p>{err}
+</div><div class="slot" data-v="watch"></div>"""
 
 
 def mine_view() -> str:
@@ -492,8 +505,14 @@ def page_data(data: dict) -> str:
                "date": (s.get("price") or {}).get("date"), "detail": bool(s.get("price"))} for s in data["stocks"]]
     server_h = {s["code"]: s["holding"] for s in data["stocks"] if (s.get("holding") or {}).get("avg_price")}
     uni = data.get("universe") or {}
+    import stars
+
+    st = data.get("stars") or {}
     d = {"stocks": stocks, "fx": fx, "uni": uni.get("rows", []), "uniAsOf": (uni.get("meta") or {}).get("as_of", ""),
-         "serverHoldings": server_h, "owner": data.get("owner", "어머니")}
+         "serverHoldings": server_h, "owner": data.get("owner", "어머니"),
+         # 설문 제출 주소는 페이지에 들어가므로 공개된다. 응답 시트 주소(STAR_SHEET_CSV)는 넣지 않는다.
+         "form": stars.form_config(), "starMax": st.get("max", stars.MAX_STARS),
+         "starCodes": st.get("codes") or [s["code"] for s in data["stocks"]]}
     return json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
 
@@ -533,7 +552,7 @@ def render(data: dict) -> str:
 </header>
 <main>
 <section class="view" id="mine"{hide("mine")}>{mine_view()}</section>
-<section class="view" id="watch"{hide("watch")}><div class="band"><h2>관심 종목</h2>{picker(stocks, "watch")}</div><div class="slot" data-v="watch"></div></section>
+<section class="view" id="watch"{hide("watch")}>{watch_view(data)}</section>
 <section class="view" id="world"{hide("world")}><div class="band"><h2>오늘 세상 소식</h2>{w}</div></section>
 <section class="view" id="market"{hide("market")}>{market_block(data['market'])}<div class="band">{about}</div></section>
 </main>

@@ -259,3 +259,11 @@ details.about{border-top:1px solid var(--line)}
   transition:opacity .2s,transform .2s;pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
+
+/* ☆ 관심 종목 버튼 */
+.stock>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.star{margin-left:auto;min-height:44px;padding:6px 14px;border-radius:999px;border:2px solid var(--buy);background:var(--bg);
+  color:var(--buy);font:inherit;font-size:17px;font-weight:700;cursor:pointer}
+.star.on{background:var(--buy);color:var(--bg)}
+.star.sure{border-color:var(--down);color:var(--down);background:var(--bg)}
+.pick .s{color:var(--buy);font-style:normal}
