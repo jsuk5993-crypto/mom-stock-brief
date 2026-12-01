@@ -149,21 +149,46 @@ def spark(series, cls) -> str:
 # ─────────────────────────────────────────────────────────────
 # 블록들
 # ─────────────────────────────────────────────────────────────
+def short_date(s: str) -> str:
+    """'2026-11-30' → '11/30' (지표 칸에 넣는 짧은 기준일)."""
+    try:
+        d = datetime.strptime(str(s)[:10], "%Y-%m-%d")
+        return f"{d.month}/{d.day}"
+    except ValueError:
+        return e(s)
+
+
 def market_block(mk: list[dict]) -> str:
     groups: dict[str, list[str]] = {}
+    failed = []
     for m in mk:
         g = m.get("group", "")
+        meta_ = m.get("meta") or {}
         if m.get("last") is None:
+            # 실패는 실패로: 칸에는 짧게, 이유는 아래 '불러오지 못한 지표'에 그대로
             cell = f'<div class="mk"><b>{e(m["name"])}</b><span class="flat">불러오기 실패</span></div>'
+            failed.append(f'<li><b>{e(m["name"])}</b>: {e(meta_.get("error") or "자료가 비어 있습니다")}</li>')
         else:
             cls, ar = updown(m["pct"])
+            day = f'<small class="md">{short_date(meta_["as_of"])} 기준</small>' if meta_.get("as_of") else ""
             cell = (f'<div class="mk"><b>{e(m["name"])}</b><span class="mv">{m["last"]:,.2f}</span>'
-                    f'<span class="{cls}">{ar} {pct(m["pct"])}</span>{spark(m.get("series"), cls)}</div>')
+                    f'<span class="{cls}">{ar} {pct(m["pct"])}</span>{day}{spark(m.get("series"), cls)}</div>')
         groups.setdefault(g, []).append(cell)
     body = "".join(f'<h3 class="mg">{e(g)}</h3><div class="mks">{"".join(c)}</div>' for g, c in groups.items())
-    srcs = {m["meta"]["source"] for m in mk if m["meta"].get("source")}
-    return (f'<div class="band"><h2>시장 한눈에</h2>{body}'
-            f'<p class="src">출처 {e(", ".join(sorted(srcs)))} · 그래프는 최근 1개월 흐름</p></div>')
+    # 출처마다: 이름, 그 출처에서 받은 지표와 원본 링크
+    by_src: dict[str, list[str]] = {}
+    for m in mk:
+        meta_ = m.get("meta") or {}
+        if m.get("last") is not None and meta_.get("source"):
+            link = (f'<a href="{e(meta_["url"])}" target="_blank" rel="noopener">{e(m["name"])}</a>'
+                    if meta_.get("url") else e(m["name"]))
+            by_src.setdefault(meta_["source"], []).append(link)
+    srcs = " / ".join(f'{e(k)}: {", ".join(v)}' for k, v in by_src.items())
+    src = (f'<p class="src">출처 {srcs} · 등락률은 바로 전 거래일 대비 · 그래프는 최근 1개월 흐름</p>' if srcs
+           else '<p class="src err">시장 지표를 한 곳에서도 불러오지 못했습니다.</p>')
+    fail = (f'<details class="feeds"><summary>불러오지 못한 지표 {len(failed)}개와 이유</summary>'
+            f'<ul class="why">{"".join(failed)}</ul></details>' if failed else "")
+    return f'<div class="band"><h2>시장 한눈에</h2>{body}{src}{fail}</div>'
 
 
 def badge(score) -> str:
@@ -197,8 +222,16 @@ def world_panes(w: dict) -> str:
     ai = w.get("ai") or {}
     feeds = w.get("feeds") or []
     ok_feeds = [f for f in feeds if f.get("count")]
-    stat = (f'<p class="stat">최근 {w.get("hours", 36)}시간 동안 <b>{len(ok_feeds)}곳</b>에서 모은 '
-            f'<b>기사 {len(items):,}개</b>, 언론사 {w.get("press_count", 0)}곳. 하나도 버리지 않았습니다.</p>')
+    bad_feeds = [f for f in feeds if f.get("error")]
+    if items:
+        stat = (f'<p class="stat">최근 {w.get("hours", 36)}시간 동안 <b>{len(ok_feeds)}곳</b>에서 모은 '
+                f'<b>기사 {len(items):,}개</b>, 언론사 {w.get("press_count", 0)}곳. 하나도 버리지 않았습니다.</p>')
+        if bad_feeds:
+            stat += (f'<p class="src err">{len(bad_feeds)}곳은 이번에 불러오지 못했습니다. '
+                     '"전체 찾기" 맨 아래 "뉴스를 모은 곳"에서 이유를 볼 수 있습니다.</p>')
+    else:
+        stat = ('<p class="src err">이번에는 뉴스를 한 곳에서도 불러오지 못했습니다. '
+                '"전체 찾기" 맨 아래 "뉴스를 모은 곳"에서 이유를 볼 수 있습니다.</p>')
 
     # 1) 꼭 볼 소식
     imp_html = ""
@@ -252,7 +285,9 @@ def world_panes(w: dict) -> str:
                    f'<ol class="news">{"".join(art_li(n) for n in ns)}</ol></details>')
 
     # 3) 전체 찾기
-    rows = "".join(f'<li>{e(f["name"])}: ' + ('<span class="err">불러오지 못함</span>' if f.get("error") else f'{f["count"]}개')
+    rows = "".join(f'<li>{e(f["name"])}: '
+                   + (f'<span class="err">불러오지 못함</span> <small>{e(f["error"])}</small>' if f.get("error")
+                      else f'{f["count"]}개')
                    + "</li>" for f in feeds)
     search = ('<div class="search"><label for="q">찾을 말을 넣으세요</label>'
               '<input id="q" type="search" placeholder="예: 삼성, 금리, 유가" autocomplete="off">'

@@ -83,10 +83,58 @@ def dart_doc_url(rcept_no: str) -> str:
 # ─────────────────────────────────────────────────────────────
 # 국내 종목 목록 (이름 검색, 코스피/코스닥 구분)
 # ─────────────────────────────────────────────────────────────
+KRX_CACHE = "https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/refs/heads/master/data/listing/krx/{}.csv"
+
+
+def _kr_listing_cache() -> Result:
+    """FinanceDataReader가 쓰는 한국거래소 전 종목 시세 보관 파일(하루 한 번, 장 마감 뒤)을 날짜로 직접 받는다.
+
+    FinanceDataReader 0.9.200대는 '며칠 자 파일인지'를 한국거래소 사이트에 물어본 뒤 같은 파일을 받는데,
+    거래소 사이트가 막힌 곳(해외 서버 등)에서는 그 질문에서 멈춘다. 여기서는 오늘부터 거꾸로 찾아
+    가장 최근 파일을 받으므로 거래소 접속이 필요 없고, 자료가 며칠 자인지도 정확히 알 수 있다.
+    """
+    day = datetime.now(KST).date()
+    last = "최근 10일 안에 파일이 없습니다"
+    for back in range(10):
+        d = (day - timedelta(days=back)).strftime("%Y-%m-%d")
+        url = KRX_CACHE.format(d)
+        try:
+            r = requests.get(url, headers=UA, timeout=20)
+            if r.status_code == 404:
+                continue  # 휴일이거나 아직 안 올라온 날
+            r.raise_for_status()
+            df = pd.read_csv(StringIO(r.content.decode("utf-8-sig")), index_col=0, dtype={"Code": str})
+            if df.empty or not {"Code", "Name", "Close"} <= set(df.columns):
+                last = f"{d} 파일 형식이 예상과 다릅니다"
+                continue
+            df["Code"] = df["Code"].astype(str).str.zfill(6)
+            # 장 시작 전에는 당일 파일이 가격 칸이 '-'인 채로 먼저 올라온다 → 그런 파일은 쓰지 않고 전날 것으로
+            for col in ("Close", "ChagesRatio", "ChangesRatio", "Marcap"):
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col].astype(str).str.replace(",", ""), errors="coerce")
+            if df["Close"].notna().mean() < 0.5:
+                last = f"{d} 파일에 아직 가격이 없습니다"
+                continue
+            return Result(
+                data=df.reset_index(drop=True),
+                source="한국거래소(KRX) 전 종목 시세 (FinanceDataReader 보관본)",
+                source_url=url,
+                as_of=d,
+                note="장 마감 뒤 하루 한 번 올라오는 종가 자료입니다.",
+            )
+        except Exception as e:  # noqa: BLE001
+            last = str(e)
+    return Result(error=f"종목 목록 보관 파일을 받지 못했습니다: {last}")
+
+
 def kr_listing() -> Result:
+    cached = _kr_listing_cache()
+    if cached.ok:
+        return cached
+
     import FinanceDataReader as fdr
 
-    last: Any = "빈 목록"
+    last: Any = cached.error or "빈 목록"
     for key in ("KRX", "KRX-DESC"):
         try:
             df = fdr.StockListing(key)
@@ -306,16 +354,39 @@ def kr_investor_flow(code: str, days: int = 45) -> Result:
 # ─────────────────────────────────────────────────────────────
 # 국내: 공시·재무·기업정보 (금융감독원 DART 공식 API)
 # ─────────────────────────────────────────────────────────────
+_DART = None  # 한 번 만든 연결을 종목마다 다시 쓴다
+
+
+def _hide_key(e) -> str:
+    """오류 문구에는 요청 주소가 통째로 들어가곤 한다. 주소에 붙은 API 키를 가린다 (화면은 공개 페이지)."""
+    msg = str(e)
+    key = secret("DART_API_KEY")
+    if key:
+        msg = msg.replace(key, "***")
+    return re.sub(r"(crtfc_key=)[^&\s'\")]+", r"\1***", msg)
+
+
 def _dart():
     key = secret("DART_API_KEY")
     if not key:
         return None, "DART API 키가 없습니다. (README의 'API 키 받기' 참고)"
+    global _DART
+    if _DART is not None:
+        return _DART, ""
     try:
-        import OpenDartReader
+        try:
+            # opendartreader 0.3 이상: 모듈 이름이 소문자, 클래스를 꺼내 써야 한다
+            from opendartreader import OpenDartReader
+        except ImportError:
+            # 0.2 이하: 모듈 자체를 부르는 방식
+            import OpenDartReader
 
-        return OpenDartReader(key), ""
+        # 회사 고유번호 목록을 내려받아 작업 폴더의 docs_cache/ 에 하루 동안 보관한다 (.gitignore에 있음)
+        _DART = OpenDartReader(key)
+        return _DART, ""
     except Exception as e:  # noqa: BLE001
-        return None, f"DART 연결 오류: {e}"
+        # 오류 문구에 주소(키 포함)가 섞여 화면에 나가지 않도록 키를 가린다
+        return None, f"DART 연결 오류: {_hide_key(e)}"
 
 
 def kr_company(code: str) -> Result:
@@ -331,7 +402,7 @@ def kr_company(code: str) -> Result:
             as_of=now_kst(),
         )
     except Exception as e:  # noqa: BLE001
-        return Result(error=f"기업정보 오류: {e}")
+        return Result(error=f"기업정보 오류: {_hide_key(e)}")
 
 
 def kr_disclosures(code: str, days: int = 90) -> Result:
@@ -357,7 +428,7 @@ def kr_disclosures(code: str, days: int = 90) -> Result:
             as_of=now_kst(),
         )
     except Exception as e:  # noqa: BLE001
-        return Result(error=f"공시 목록 오류: {e}")
+        return Result(error=f"공시 목록 오류: {_hide_key(e)}")
 
 
 KR_ACCOUNTS = {
@@ -419,7 +490,7 @@ def kr_financials(code: str) -> Result:
                 note=("연결재무제표" if kind == "CFS" else "별도재무제표") + " 기준, 단위: 억원",
             )
         except Exception as e:  # noqa: BLE001
-            last_err = str(e)
+            last_err = _hide_key(e)
     return Result(error=f"재무제표를 불러오지 못했습니다. {last_err}".strip())
 
 
@@ -564,6 +635,11 @@ MARKET = {n: (f, y) for n, f, y, _ in MARKET_LIST}
 MARKET_GROUP = {n: g for n, _, _, g in MARKET_LIST}
 
 
+# FinanceDataReader 가 국내 지수는 한국거래소 자료(하루 한 번 보관본)에서, 그 밖은 야후 파이낸스에서 받아 온다
+KRX_INDEX_URL = {"KS11": "https://finance.naver.com/sise/sise_index.naver?code=KOSPI",
+                 "KQ11": "https://finance.naver.com/sise/sise_index.naver?code=KOSDAQ"}
+
+
 def market_snapshot(name: str) -> Result:
     """지수 1개월 일봉. FinanceDataReader 우선, 실패 시 야후."""
     fdr_sym, y_sym = MARKET[name]
@@ -576,8 +652,14 @@ def market_snapshot(name: str) -> Result:
         df = fdr.DataReader(fdr_sym, start)
         if df is not None and not df.empty:
             df.index = pd.to_datetime(df.index).tz_localize(None)
-            return Result(data=df[["Close"]].dropna(), source="FinanceDataReader",
-                          source_url=yahoo_url(y_sym), as_of=df.index[-1].strftime("%Y-%m-%d"))
+            krx = fdr_sym in KRX_INDEX_URL
+            return Result(
+                data=df[["Close"]].dropna(),
+                source="한국거래소(KRX) 지수 (FinanceDataReader 보관본)" if krx else "야후 파이낸스 (FinanceDataReader 경유)",
+                source_url=KRX_INDEX_URL[fdr_sym] if krx else yahoo_url(y_sym),
+                as_of=df.index[-1].strftime("%Y-%m-%d"),
+                note="장 마감 뒤 하루 한 번 올라오는 종가 자료입니다." if krx else "",
+            )
     except Exception:
         pass
     r = yahoo_prices(y_sym, period="2mo")

@@ -39,6 +39,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}                     # 예비(선택): 구독이 실패할 때
           HOLDINGS_JSON: ${{ secrets.HOLDINGS_JSON }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KRX_ID: ${{ secrets.KRX_ID }}       # 선택: pykrx 1.2 이상은 거래소 통계에 KRX 회원 로그인이 필요할 수 있음
+          KRX_PW: ${{ secrets.KRX_PW }}
           NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
         run: python main.py

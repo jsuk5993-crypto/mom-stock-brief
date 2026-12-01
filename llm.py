@@ -104,6 +104,23 @@ def _claude(prompt: str, system: str, max_tokens: int, fast: bool) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
+_CC_DIR = ""
+
+
+def _empty_dir() -> str:
+    """claude 를 빈 폴더에서 실행한다.
+
+    이 저장소 폴더에서 실행하면 호출할 때마다 CLAUDE.md(개발 안내문)까지 함께 읽어
+    구독 한도를 더 쓰고, 기사 정리와 상관없는 지시가 섞인다.
+    """
+    global _CC_DIR
+    if not _CC_DIR:
+        import tempfile
+
+        _CC_DIR = tempfile.mkdtemp(prefix="mom-stock-ai-")
+    return _CC_DIR
+
+
 def _claude_code(prompt: str, system: str, max_tokens: int, fast: bool) -> str:
     """Claude Code CLI를 '한 번 묻고 답 받기' 모드로. 도구는 모두 막는다."""
     import subprocess
@@ -112,7 +129,8 @@ def _claude_code(prompt: str, system: str, max_tokens: int, fast: bool) -> str:
         ["claude", "-p", "--output-format", "text", "--model", CC_FAST if fast else CC_MODEL,
          "--append-system-prompt", system + "\n도구를 쓰지 말고, 요청한 JSON 하나만 출력하세요.",
          "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"],
-        input=prompt, capture_output=True, text=True, timeout=600,
+        input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=600,
+        cwd=_empty_dir(),
     )
     if r.returncode != 0:
         msg = (r.stderr or r.stdout)[-300:]
