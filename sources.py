@@ -158,19 +158,61 @@ def kr_closes_all() -> Result:
         return Result(error=f"거래소 전 종목 종가 오류: {e}")
 
 
+def kr_prices_all_naver() -> Result:
+    """네이버 증권 전 종목 현재가(장중) / 종가(장 마감 뒤). 관심 종목 가격과 같은 출처, 증권사 앱 종가와 일치 확인 (2026-12).
+
+    한국거래소 '전 종목 시세' 표는 2026-11-30 삼성전자 191,700 으로, 증권사 앱·네이버·거래소 일별 시세(191,100)와 달랐다.
+    """
+    rows, when = [], ""
+    hdr = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"}
+    try:
+        for mk in ("KOSPI", "KOSDAQ"):
+            for page in range(1, 60):
+                r = requests.get(f"https://m.stock.naver.com/api/stocks/marketValue/{mk}",
+                                 params={"page": page, "pageSize": 100}, headers=hdr, timeout=15)
+                r.raise_for_status()
+                stocks = (r.json() or {}).get("stocks") or []
+                if not stocks:
+                    break
+                for x in stocks:
+                    try:
+                        close = float(str(x["closePrice"]).replace(",", ""))
+                        ratio = float(str(x.get("fluctuationsRatio", "nan")).replace(",", ""))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    rows.append({"Code": str(x.get("itemCode", "")).zfill(6), "Close": close, "ChagesRatio": ratio})
+                    when = max(when, str(x.get("localTradedAt") or ""))
+        if len(rows) < 1500:
+            return Result(error=f"네이버 전 종목 시세가 {len(rows)}개뿐입니다.")
+        df = pd.DataFrame(rows).drop_duplicates("Code").set_index("Code")
+        try:
+            as_of = pd.to_datetime(when).tz_convert(KST).strftime("%Y-%m-%d %H:%M") if when else now_kst()
+        except Exception:  # noqa: BLE001
+            as_of = now_kst()
+        return Result(data=df, source="네이버 증권 전 종목 시세", source_url="https://m.stock.naver.com/domestic/marketValue/KOSPI",
+                      as_of=as_of, note="장중에는 그 시각의 현재가, 장 마감 뒤에는 종가입니다.")
+    except Exception as e:  # noqa: BLE001
+        return Result(error=f"네이버 전 종목 시세 오류: {e}")
+
+
 def kr_listing() -> Result:
-    """종목 이름·시장은 보관본에서, 가격은 거래소 공식 확정 종가가 있으면 그것으로."""
+    """종목 이름·시장은 보관본에서, 가격은 네이버 전 종목 시세 → 거래소 표 → 보관본 순서."""
     cached = _kr_listing_cache()
     if cached.ok:
-        official = kr_closes_all()
-        if official.ok:
+        errs = []
+        for fn in (kr_prices_all_naver, kr_closes_all):
+            official = fn()
+            if not official.ok:
+                errs.append(official.error)
+                continue
             df = cached.data.drop(columns=["Close", "ChagesRatio"], errors="ignore")
             df = df.join(official.data, on="Code")
             df = df[df["Close"].notna()]
             if len(df) > len(cached.data) * 0.5:
                 return Result(data=df.reset_index(drop=True), source=official.source, source_url=official.source_url,
-                              as_of=official.as_of, note=official.note)
-        cached.extra["official_error"] = official.error
+                              as_of=official.as_of, note=official.note, extra={"official_error": " / ".join(errs)})
+            errs.append(f"{official.source}: 보관본 목록과 맞는 종목이 {len(df)}개뿐")
+        cached.extra["official_error"] = " / ".join(errs)
         return cached
 
     import FinanceDataReader as fdr
