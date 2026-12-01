@@ -1,0 +1,8 @@
+pandas>=2.0
+requests>=2.31
+finance-datareader>=0.9.90
+pykrx>=1.0.45
+opendartreader>=0.2.3
+yfinance>=0.2.50
+# anthropic>=0.40   # Claude API(유료)를 쓸 때만
+trafilatura>=1.12

@@ -1,0 +1,57 @@
+name: 주식 수첩 새로 만들기
+
+on:
+  schedule:
+    # GitHub 시간은 UTC (한국 = UTC+9). 시작이 몇십 분 늦어질 수 있어 20분 일찍 시작
+    - cron: "40 20 * * *"   # 한국 05:40 시작 → 6시 무렵 완성 (밤사이 미국장 반영)
+    - cron: "40 2 * * *"    # 한국 11:40 시작 → 12시 무렵 완성 (국내 오전장 반영)
+    - cron: "40 8 * * *"    # 한국 17:40 시작 → 18시 무렵 완성 (국내 장 마감 반영)
+  workflow_dispatch: {}          # Actions 탭에서 '지금 실행' 버튼
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Claude Code 설치 (Max 구독으로 AI 정리)
+        run: npm install -g @anthropic-ai/claude-code
+      - name: 자료 모으기 + AI 정리 + HTML 만들기
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # 1순위: Max 구독
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}                     # 예비(선택): 구독이 실패할 때
+          HOLDINGS_JSON: ${{ secrets.HOLDINGS_JSON }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+        run: python main.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
