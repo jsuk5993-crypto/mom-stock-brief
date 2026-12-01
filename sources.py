@@ -120,16 +120,57 @@ def _kr_listing_cache() -> Result:
                 source="한국거래소(KRX) 전 종목 시세 (FinanceDataReader 보관본)",
                 source_url=url,
                 as_of=d,
-                note="장 마감 뒤 하루 한 번 올라오는 종가 자료입니다.",
+                note="그날 장중 어느 시점에 저장된 가격이라 확정 종가와 다를 수 있습니다.",
             )
         except Exception as e:  # noqa: BLE001
             last = str(e)
     return Result(error=f"종목 목록 보관 파일을 받지 못했습니다: {last}")
 
 
+def _last_closed_day() -> datetime:
+    """확정 종가가 있는 가장 최근 날의 '후보' (장 마감 뒤 정리 시간 여유를 둬 16시 기준)."""
+    now = datetime.now(KST)
+    return now if now.hour >= 16 else now - timedelta(days=1)
+
+
+def kr_closes_all() -> Result:
+    """한국거래소 공식 전 종목 확정 종가 (pykrx, KRX 로그인 필요할 수 있음)."""
+    try:
+        from pykrx import stock
+
+        day = _last_closed_day()
+        last = "최근 7일 안에 자료가 없습니다"
+        for back in range(7):
+            d = (day - timedelta(days=back)).strftime("%Y%m%d")
+            try:
+                df = stock.get_market_ohlcv_by_ticker(d, market="ALL")
+            except Exception as e:  # noqa: BLE001
+                last = str(e)
+                continue
+            if df is None or df.empty or not (df["종가"] > 0).any():
+                continue  # 휴일
+            df = df[["종가", "등락률"]].rename(columns={"종가": "Close", "등락률": "ChagesRatio"})
+            df.index = df.index.astype(str).str.zfill(6)
+            return Result(data=df, source="한국거래소(KRX) 전 종목 확정 종가", source_url="https://data.krx.co.kr",
+                          as_of=f"{d[:4]}-{d[4:6]}-{d[6:]}", note="장 마감 뒤 확정된 종가입니다.")
+        return Result(error=f"거래소 전 종목 종가 오류: {last}")
+    except Exception as e:  # noqa: BLE001
+        return Result(error=f"거래소 전 종목 종가 오류: {e}")
+
+
 def kr_listing() -> Result:
+    """종목 이름·시장은 보관본에서, 가격은 거래소 공식 확정 종가가 있으면 그것으로."""
     cached = _kr_listing_cache()
     if cached.ok:
+        official = kr_closes_all()
+        if official.ok:
+            df = cached.data.drop(columns=["Close", "ChagesRatio"], errors="ignore")
+            df = df.join(official.data, on="Code")
+            df = df[df["Close"].notna()]
+            if len(df) > len(cached.data) * 0.5:
+                return Result(data=df.reset_index(drop=True), source=official.source, source_url=official.source_url,
+                              as_of=official.as_of, note=official.note)
+        cached.extra["official_error"] = official.error
         return cached
 
     import FinanceDataReader as fdr
@@ -197,6 +238,24 @@ def kr_prices(code: str, days: int = 400) -> Result:
     return Result(error=f"국내 시세를 불러오지 못했습니다: {err}")
 
 
+def krx_prices(code: str, days: int = 60) -> Result:
+    """한국거래소 공식 일별 시세 (pykrx). 국내 가격 교차확인의 두 번째 출처."""
+    try:
+        from pykrx import stock
+
+        s, e = _krx_range(days)
+        df = stock.get_market_ohlcv_by_date(s, e, code)
+        if df is None or df.empty:
+            return Result(error="한국거래소 일별 시세가 비어 있습니다.")
+        df = df.rename(columns={"시가": "Open", "고가": "High", "저가": "Low", "종가": "Close", "거래량": "Volume"})
+        df = df[df["Close"] > 0][["Open", "High", "Low", "Close", "Volume"]]
+        df.index = pd.to_datetime(df.index).tz_localize(None)
+        return Result(data=df, source="한국거래소(KRX)", source_url="https://data.krx.co.kr",
+                      as_of=df.index[-1].strftime("%Y-%m-%d"))
+    except Exception as e:  # noqa: BLE001
+        return Result(error=f"한국거래소 일별 시세 오류: {e}")
+
+
 def yahoo_prices(symbol: str, period: str = "2y") -> Result:
     """야후 파이낸스 일봉 (해외 기본 출처, 국내는 교차확인용)."""
     try:
@@ -235,6 +294,48 @@ def stooq_prices(symbol: str) -> Result:
         )
     except Exception as e:  # noqa: BLE001
         return Result(error=f"Stooq 오류: {e}")
+
+
+def nasdaq_prices(symbol: str, days: int = 90) -> Result:
+    """미국 주식 교차확인용: 나스닥 공식 사이트의 일별 시세."""
+    end = datetime.now(KST).date()
+    start = end - timedelta(days=days)
+    try:
+        r = requests.get(
+            f"https://api.nasdaq.com/api/quote/{symbol.upper()}/historical",
+            params={"assetclass": "stocks", "fromdate": str(start), "todate": str(end), "limit": 200},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                   "(KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+                     "Accept": "application/json, text/plain, */*"},
+            timeout=15,
+        )
+        r.raise_for_status()
+        rows = ((((r.json() or {}).get("data") or {}).get("tradesTable") or {}).get("rows")) or []
+        if not rows:
+            return Result(error="나스닥 사이트에서 시세를 받지 못했습니다.")
+
+        def num(x):
+            return float(str(x).replace("$", "").replace(",", "").strip())
+
+        df = pd.DataFrame({
+            "Date": [pd.to_datetime(x["date"], format="%m/%d/%Y") for x in rows],
+            "Close": [num(x["close"]) for x in rows],
+        }).set_index("Date").sort_index()
+        return Result(data=df, source="나스닥(Nasdaq)", source_url=f"https://www.nasdaq.com/market-activity/stocks/{symbol.lower()}/historical",
+                      as_of=df.index[-1].strftime("%Y-%m-%d"))
+    except Exception as e:  # noqa: BLE001
+        return Result(error=f"나스닥 시세 오류: {e}")
+
+
+def us_check_prices(symbol: str) -> Result:
+    """미국 가격 교차확인용 두 번째 출처: Stooq → 안 되면 나스닥."""
+    st = stooq_prices(symbol)
+    if st.ok:
+        return st
+    nq = nasdaq_prices(symbol)
+    if nq.ok:
+        return nq
+    return Result(error=f"{st.error} / {nq.error}")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -633,6 +734,7 @@ MARKET_LIST = [
 ]
 MARKET = {n: (f, y) for n, f, y, _ in MARKET_LIST}
 MARKET_GROUP = {n: g for n, _, _, g in MARKET_LIST}
+MARKET_SCALE = {"원/엔 환율 (100엔)": 100}  # 야후 JPYKRW=X 는 1엔당 원 → 100엔당 원으로
 
 
 # FinanceDataReader 가 국내 지수는 한국거래소 자료(하루 한 번 보관본)에서, 그 밖은 야후 파이낸스에서 받아 온다
@@ -640,10 +742,36 @@ KRX_INDEX_URL = {"KS11": "https://finance.naver.com/sise/sise_index.naver?code=K
                  "KQ11": "https://finance.naver.com/sise/sise_index.naver?code=KOSDAQ"}
 
 
+KRX_INDEX_CODE = {"KS11": "1001", "KQ11": "2001"}  # pykrx 지수 번호 (코스피, 코스닥)
+
+
+def krx_index(fdr_sym: str) -> Result:
+    """코스피·코스닥 지수 한국거래소 공식 일별 값 (pykrx)."""
+    try:
+        from pykrx import stock
+
+        s, e = _krx_range(45)
+        df = stock.get_index_ohlcv_by_date(s, e, KRX_INDEX_CODE[fdr_sym], name_display=False)
+        if df is None or df.empty:
+            return Result(error="거래소 지수 자료가 비어 있습니다.")
+        df = df.rename(columns={"종가": "Close"})
+        df = df[df["Close"] > 0][["Close"]]
+        df.index = pd.to_datetime(df.index).tz_localize(None)
+        return Result(data=df, source="한국거래소(KRX) 지수", source_url=KRX_INDEX_URL[fdr_sym],
+                      as_of=df.index[-1].strftime("%Y-%m-%d"),
+                      note="장중에는 마지막 값이 그 시각의 지수입니다.")
+    except Exception as e:  # noqa: BLE001
+        return Result(error=f"거래소 지수 오류: {e}")
+
+
 def market_snapshot(name: str) -> Result:
-    """지수 1개월 일봉. FinanceDataReader 우선, 실패 시 야후."""
+    """지수 1개월 일봉. 국내 지수는 거래소 공식 우선, 그다음 FinanceDataReader, 실패 시 야후."""
     fdr_sym, y_sym = MARKET[name]
     start = (datetime.now(KST) - timedelta(days=45)).strftime("%Y-%m-%d")
+    if fdr_sym in KRX_INDEX_CODE:
+        r = krx_index(fdr_sym)
+        if r.ok:
+            return r
     if fdr_sym is None:
         return yahoo_prices(y_sym, period="2mo")
     try:
@@ -658,7 +786,7 @@ def market_snapshot(name: str) -> Result:
                 source="한국거래소(KRX) 지수 (FinanceDataReader 보관본)" if krx else "야후 파이낸스 (FinanceDataReader 경유)",
                 source_url=KRX_INDEX_URL[fdr_sym] if krx else yahoo_url(y_sym),
                 as_of=df.index[-1].strftime("%Y-%m-%d"),
-                note="장 마감 뒤 하루 한 번 올라오는 종가 자료입니다." if krx else "",
+                note="그날 장중 어느 시점에 저장된 값이라 확정 종가와 다를 수 있습니다." if krx else "",
             )
     except Exception:
         pass
@@ -682,8 +810,15 @@ def google_news(query: str = "", lang: str = "ko", limit: int = 15, topic: str =
         # 최근 2일 기사만
         url = f"https://news.google.com/rss/search?q={quote(query + ' when:2d')}&{loc}"
         view = f"https://news.google.com/search?q={quote(query)}&{loc}"
+    import time
+
     try:
-        r = requests.get(url, headers=UA, timeout=15)
+        for attempt in range(3):
+            time.sleep(0.4)  # 구글이 연달아 묻는 것을 막지 않도록 조금씩 쉰다
+            r = requests.get(url, headers=UA, timeout=15)
+            if r.status_code != 429:
+                break
+            time.sleep(5 * (attempt + 1))
         r.raise_for_status()
         root = ET.fromstring(r.content)
         items = []
@@ -730,7 +865,7 @@ FEEDS = [
     ("CNBC 테크", "en", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910"),
     ("MarketWatch 주요뉴스", "en", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
     ("MarketWatch 시장", "en", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"),
-    ("Yahoo Finance", "en", "https://finance.yahoo.com/news/rssindex"),
+    ("Yahoo Finance", "en", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC,%5EIXIC,%5EDJI&region=US&lang=en-US"),
     ("Investing.com", "en", "https://www.investing.com/rss/news.rss"),
     ("미국 연준(Fed) 발표", "en", "https://www.federalreserve.gov/feeds/press_all.xml"),
 ]
