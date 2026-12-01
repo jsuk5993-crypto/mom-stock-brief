@@ -25,12 +25,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Claude Code 설치 (Max 구독으로 AI 정리)
         run: npm install -g @anthropic-ai/claude-code
       - name: 자료 모으기 + AI 정리 + HTML 만들기
