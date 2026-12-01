@@ -304,7 +304,60 @@ def main() -> dict:
     (ROOT / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str),
                                     encoding="utf-8")
     print("data.json 저장")
+    report(data)
     return data
+
+
+def _st(m: dict | None) -> str:
+    m = m or {}
+    if m.get("error"):
+        return "실패: " + str(m["error"])[:150]
+    return f"OK ({m.get('source', '')}, 기준 {m.get('as_of', '')})"
+
+
+def report(data: dict) -> None:
+    """실행 기록(로그)에 출처별 점검표를 남긴다. 보유 정보는 찍지 않는다 (로그는 저장소 방문자도 볼 수 있음)."""
+    print("\n===== 출처별 점검표 =====")
+    for s in data["stocks"]:
+        print(f"■ {s['name']} ({s['code']})")
+        print(f"  시세      {_st(s.get('price_meta'))}")
+        p = s.get("price")
+        if p:
+            print(f"  종가      {p['date']} {p['last']:,.2f} (전날 대비 {p['pct']:+.2f}%)")
+        c = s.get("cross") or {}
+        if c.get("status") in ("match", "mismatch"):
+            print(f"  교차확인  {c['status']} {c['date']} {c['a_name']}={c['a_value']:,.2f} / "
+                  f"{c['b_name']}={c['b_value']:,.2f} (차이 {c['diff_pct']:.3f}%)")
+        elif c:
+            print(f"  교차확인  불가: {c.get('message', '')[:150]}")
+        f = s.get("fundamental") or {}
+        if f:
+            vals = ", ".join(f"{k} {v:,.2f}" if isinstance(v, (int, float)) else f"{k} {v}"
+                             for k, v in (f.get("values") or {}).items() if v is not None)
+            print(f"  투자지표  {_st(f.get('meta'))} {vals}")
+        if "flow" in s:
+            print(f"  수급      {_st((s.get('flow') or {}).get('meta'))}")
+        if "disclosures" in s:
+            d = s["disclosures"]
+            print(f"  공시      {_st(d.get('meta'))} {len(d.get('items') or [])}건")
+        n = s.get("news") or []
+        print(f"  뉴스      {len(n)}개, 본문 읽음 {sum(1 for x in n if x.get('본문'))}개")
+    ok = [m["name"] for m in data["market"] if m.get("last") is not None]
+    bad = [(m["name"], (m.get("meta") or {}).get("error", "")) for m in data["market"] if m.get("last") is None]
+    print(f"■ 시장 지표 성공 {len(ok)}/{len(data['market'])}")
+    for m in data["market"]:
+        if m.get("last") is not None:
+            print(f"  {m['name']}: {m['last']:,.2f} ({m['pct']:+.2f}%) {_st(m.get('meta'))}")
+    for name, err in bad:
+        print(f"  {name}: 실패: {str(err)[:150]}")
+    feeds = data["world"]["feeds"]
+    print(f"■ 뉴스 출처 {len(feeds)}곳 중 실패 {sum(1 for x in feeds if x.get('error'))}곳, 0개 {sum(1 for x in feeds if not x.get('error') and not x.get('count'))}곳")
+    for x in feeds:
+        if x.get("error") or not x.get("count"):
+            print(f"  {x['name']}: " + (f"실패: {str(x['error'])[:150]}" if x.get("error") else "0개"))
+    u = data.get("universe") or {}
+    print(f"■ 국내 전 종목 {len(u.get('rows') or [])}개 {_st(u.get('meta'))}")
+    print("========================\n")
 
 
 if __name__ == "__main__":

@@ -206,6 +206,9 @@ def main() -> None:
     data["ai_status"] = f"AI 정리: {llm.label()}, 이번 실행 호출 {llm.calls}번" + (f" (일부 오류 {len(errors)}건)" if errors else "")
     data["ai_errors"] = errors
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(data["ai_status"])
+    for err in errors:
+        print("  AI 오류:", str(err)[:200])
 
 
 if __name__ == "__main__":
